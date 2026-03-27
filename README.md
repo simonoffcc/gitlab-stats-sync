@@ -1,6 +1,6 @@
 # 🟩 GitLab to GitHub Activity Sync
 
-Скрипт для безопасной синхронизации рабочей активности из GitLab в публичный профиль GitHub.
+Скрипт для безопасной синхронизации рабочей активности из GitLab в профиль GitHub.
 
 ![repo_preview](/assets/repo_preview.png)
 
