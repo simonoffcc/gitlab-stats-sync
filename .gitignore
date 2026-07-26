@@ -1,2 +1,4 @@
 .env
+temp_events.json
 events.json
+*.log
