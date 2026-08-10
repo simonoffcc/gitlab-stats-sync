@@ -1,150 +1,64 @@
-# 🟩 GitLab to GitHub Activity Sync
+# GitLab to GitHub Activity Sync
 
-Скрипт безопасно отражает рабочую активность из GitLab в GitHub.
+A script to safely sync your work activity from GitLab to GitHub.
 
-Он **не читает и не копирует код**: только push-события из API GitLab и пустые коммиты (`git commit --allow-empty`) с теми же датами в **приватном** форке. Корпоративные репозитории, ветки и сообщения коммитов никуда не уходят.
+It does not copy source code, branch names, or commit messages. Instead, the script fetches push events from the GitLab API and creates empty commits (`git commit --allow-empty`) with the original dates in a private fork on GitHub.
 
-Дополнительно можно игнорировать отдельные проекты GitLab по ID (тестовые репо, форки и т.п.).
+## Setup
 
-## Как устроены ветки
+1. Create a private fork of this repository in your GitHub account (or make it private after creating the fork).
+2. Enable private activity on your GitHub profile. Open your profile `Settings`, navigate to `Contributions`, and check the box for `Include private contributions on my profile`.
 
-| Ветка | Назначение |
-|-------|------------|
-| `develop` | Код скрипта, README, правки. Сюда идут PR и разработка. |
-| `meta` (или `SYNC_BRANCH`) | Только contribution-коммиты. Сюда пишет `sync.sh`, сюда смотрит GitHub для статистики. |
+The script requires the `curl` and `jq` utilities. Install them if they are missing:
+```bash
+sudo apt update && sudo apt install jq curl -y
 
-Не мержите `meta` в `develop`: в `meta` накапливаются пустые коммиты под профиль.
+```
 
-Дедупликация — по **ID события GitLab** в сообщении коммита (`GitLab contribution: <id> <created_at>`), а не по timestamp. Повторный запуск с `--since` / `--all` не создаёт дубликаты.
-
-## Требования
-
-* Linux (Ubuntu, Debian) или WSL; macOS тоже подойдёт для ручного запуска.
-* `curl` и `jq`:
-  ```bash
-  sudo apt update && sudo apt install jq curl -y
-  ```
-* Доступ к GitLab (для корпоративного инстанса — VPN).
-
-## Быстрый старт (форк → private)
-
-### 1. Форк и приватность
-
-1. Нажмите **Fork** у этого репозитория (в свой аккаунт GitHub).
-2. В форке: **Settings → Danger Zone → Change repository visibility → Private**.
-   *Приватность обязательна: иначе история пустых коммитов видна всем.*
-3. В профиле GitHub: **Settings → Contributions** → включите **"Include private contributions on my profile"**.
-
-### 2. Токены и User ID в GitLab
-
-1. **Personal Access Token:** GitLab → *Settings → Access Tokens*, scope `read_api`.
-2. **User ID:** *Edit profile* — числовой ID под именем.
-
-![user_id](assets/user_id.png)
-
-### 3. Клон и `.env`
-
-Клонируйте **свой** приватный форк (не upstream):
+Clone your private fork and navigate to its directory:
 
 ```bash
-git clone https://github.com/ВАШ_ЮЗЕР/ВАШ_ФОРК.git
-cd ВАШ_ФОРК
-git checkout develop   # код скрипта; sync сам переключится на meta и вернётся обратно
+git clone https://github.com/simonoffcc/gitlab-stats-sync.git
+cd gitlab-stats-sync
+
+```
+
+Create a configuration file from the template:
+
+```bash
 cp .env.example .env
+
 ```
 
-Заполните `.env`:
+Edit the `.env` file and fill in the required details:
 
-```env
-GITLAB_URL="https://gitlab.rtc.ru"
-GITLAB_TOKEN="glpat-ваш_токен"
-GITLAB_USER_ID="179"
-GITHUB_USERNAME="ваш_логин_github"
-GITHUB_EMAIL="ваш_email@example.com"
-SYNC_BRANCH="meta"
-IGNORE_PROJECT_IDS="1100,102,8"
-```
+* `GITLAB_URL` — the URL of your GitLab instance.
+* `GITLAB_TOKEN` — your Personal Access Token (requires `read_api` scope).
+* `GITLAB_USER_ID` — your numeric GitLab user ID (can be found in your profile).
+* `GITHUB_EMAIL` — your email address linked to your GitHub account.
+* `SYNC_BRANCH` — the branch for commits (default is `meta`).
+* `IGNORE_PROJECT_IDS` — GitLab project IDs to ignore (comma-separated, optional).
 
-* `GITHUB_EMAIL` должен совпадать с **подтверждённым** email в GitHub.
-* `IGNORE_PROJECT_IDS` — через запятую без пробелов; оставьте пустым, если фильтр не нужен.
-* ID проекта в GitLab — на главной странице проекта под названием.
+## Usage
 
-![project_id](assets/project_id.png)
-
-### 4. Первый запуск
+Make the script executable and run it:
 
 ```bash
 chmod +x sync.sh
 ./sync.sh
+
 ```
 
-Скрипт создаст ветку `meta` (если её ещё нет), добавит недостающие коммиты и сделает `git push -u origin meta`. Через пару минут обновится contribution graph.
+Supported flags:
 
-На сервере удобно держать checkout на `develop`: после работы sync возвращает исходную ветку.
+* `./sync.sh` — syncs activity for the last 7 days.
+* `./sync.sh --today` — syncs activity for today only.
+* `./sync.sh --since YYYY-MM-DD` — syncs activity starting from the specified date.
+* `./sync.sh --all` — full sync of all available history.
 
-## Флаги
-
-| Команда | Поведение |
-|---------|-----------|
-| `./sync.sh` | События примерно за последние **7 дней** (по умолчанию). |
-| `./sync.sh --today` | Только сегодняшний день (в API уходит `after=вчера`, т.к. `after` exclusive). |
-| `./sync.sh --since YYYY-MM-DD` | С указанной даты. |
-| `./sync.sh --all` | Вся доступная история (с пагинацией). |
-
-Уже синхронизированные события (по GitLab `id`) пропускаются.
-
-## Автозапуск на сервере (cron)
-
-Cron переживает reboot, если служба **включена в systemd** (не только «сейчас запущена»).
-
-### 1. Включить cron навсегда
-
-Debian / Ubuntu:
-
-```bash
-sudo systemctl enable --now cron
-systemctl status cron
-```
-
-На некоторых системах unit называется `crond`:
-
-```bash
-sudo systemctl enable --now crond
-```
-
-### 2. Задача в crontab
-
-```bash
-crontab -e
-```
-
-Пример — каждый час, лог в домашний каталог:
+For automation, you can add the script to `cron` to run it automatically (e.g., every hour):
 
 ```cron
-0 * * * * cd /ПОЛНЫЙ/ПУТЬ/К/ФОРКУ && ./sync.sh >> ~/.gitlab-sync.log 2>&1
+0 * * * * cd /PATH/TO/YOUR/FORK && ./sync.sh >> ~/.gitlab-sync.log 2>&1
+
 ```
-
-Подставьте путь из `pwd` в клоне форка. После reboot crontab пользователя подхватывается снова, когда стартует служба `cron`.
-
-### 3. Если после перезагрузки не бежит
-
-1. `systemctl status cron` (или `crond`) — Active и enabled?
-2. `crontab -l` — есть ли строка с `sync.sh`?
-3. `tail -50 ~/.gitlab-sync.log` — ошибки API, git push, `.env`?
-4. VPN / доступ к `GITLAB_URL` с сервера после boot.
-
-### WSL (Windows)
-
-Служба cron в WSL часто не стартует сама. Надёжнее **Планировщик заданий Windows**:
-
-* Программа: `wsl.exe`
-* Аргументы: `-e bash -c "cd ~/путь/к/форку && ./sync.sh"`
-* Триггер: по расписанию (например, каждый час).
-
-## Возможные проблемы
-
-* **`Ошибка API GitLab (ожидался JSON-массив)`** — неверный токен, URL, User ID или ответ не-массив (`{"message":...}` / `{"error":...}`). Текст ответа печатается в лог.
-* **Раньше: `jq: Cannot index string with string "project_id"`** — та же причина: в файл попадала ошибка API вместо массива; в текущей версии ответ проверяется через `jq type == "array"`.
-* **`exit code 28` / Timeout** — нет доступа к GitLab (VPN, `GITLAB_URL`).
-* **Коммиты есть, профиль не зеленеет** — `GITHUB_EMAIL` не совпадает с подтверждённым email; репозиторий не private contributions; коммиты не в том аккаунте / не запушены в `meta`.
-* **Permission denied при push** — на сервере нужен SSH-ключ или credential helper для GitHub к вашему форку.
